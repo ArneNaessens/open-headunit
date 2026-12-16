@@ -22,6 +22,7 @@ import com.andrerinas.openheadunit.aap.protocol.messages.ScrollWheelEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.SensorEvent
 import com.andrerinas.openheadunit.aap.protocol.messages.VideoFocusEvent
 import com.andrerinas.openheadunit.secondscreen.SecondScreenHub
+import com.andrerinas.openheadunit.tesla.TeslaBridge
 import com.andrerinas.openheadunit.secondscreen.SecondScreenOutputPolicy
 import com.andrerinas.openheadunit.decoder.audio.MicrophonePolicy
 import com.andrerinas.openheadunit.decoder.video.FocusCycleLever
@@ -865,7 +866,11 @@ class AapTransport(
         // A corrupt access unit is the one fault the phone cannot heal for us inside a GOP, and
         // hasRenderedThisSession is the gate that keeps this clear of the warm-up window
         // [WarmRelaunchKeyframePolicy] owns - the same gate VideoDecoder.notifyFrameDropped uses.
-        aapVideo = AapVideo(videoDecoder, settings) {
+        // Tesla fork: every access unit of the main picture is also sent to the Tesla browser.
+        TeslaBridge.keyframeRequester = {
+            if (!projectionVideoFocusSuppressed) send(VideoFocusEvent(gain = true, unsolicited = true))
+        }
+        aapVideo = AapVideo(videoDecoder, settings, onAccessUnit = TeslaBridge::onAccessUnit) {
             triggerFocusCycleRecovery(
                 escalatable = videoDecoder.hasRenderedThisSession,
                 wireCorruption = true,

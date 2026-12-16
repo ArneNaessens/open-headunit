@@ -1452,7 +1452,8 @@ class Settings(private val context: Context) {
         set(value) { prefs.edit().putInt("wifi-connection-mode", value.id).apply() }
 
     var videoCodec: String
-        get() = prefs.getString("video-codec", "Auto")!!
+        // Tesla fork: browsers decode H.264 only, so the bridge always asks for it.
+        get() = if (com.andrerinas.openheadunit.tesla.TeslaBridge.ENABLED) "H.264" else prefs.getString("video-codec", "Auto")!!
         set(value) { prefs.edit().putString("video-codec", value).apply() }
 
     /** Requests only GAL 1.2, as releases before negotiation did. Applies at the next connection. */

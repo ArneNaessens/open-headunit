@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tesla AA</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none;
+               -webkit-user-select: none; user-select: none; font-family: sans-serif; }
+  #stage { position: absolute; overflow: hidden; background: #000; }
+  #stage canvas { position: absolute; left: 0; top: 0; background: #000 !important; }
+  #status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+            color: #ccc; font-size: 22px; text-align: center; pointer-events: none; }
+  #bar { position: absolute; right: 8px; top: 8px; display: flex; gap: 8px; opacity: .55; }
+  #bar button { font-size: 16px; padding: 8px 12px; border-radius: 8px; border: 0; background: #333; color: #eee; }
+  #info { position: absolute; left: 8px; bottom: 6px; color: #666; font-size: 12px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="status">Connecting to phone…</div>
+<div id="bar"><button id="fs">⛶</button><button id="kf">↻</button></div>
+<div id="info"></div>
+<script src="YUVCanvas.js"></script>
+<script src="Decoder.js"></script>
+<script src="Player.js"></script>
+<script>
+(function () {
+  "use strict";
+  var stage = document.getElementById("stage");
+  var statusEl = document.getElementById("status");
+  var infoEl = document.getElementById("info");
+
+  // Geometry from the phone: full buffer W x H, Android Auto UI in its top-left uiW x uiH.
+  var geo = { w: 1280, h: 720, uiW: 1280, uiH: 720 };
+  var ws = null, mode = null, frames = 0, lastFpsAt = Date.now(), fps = 0;
+  var canvas = null;
+
+  function setStatus(t) { statusEl.textContent = t || ""; statusEl.style.display = t ? "block" : "none"; }
+
+  // ---------- layout: fit the UI area to the window, crop the margins away ----------
+  function layout() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var scale = Math.min(vw / geo.uiW, vh / geo.uiH);
+    var sw = Math.round(geo.uiW * scale), sh = Math.round(geo.uiH * scale);
+    stage.style.width = sw + "px"; stage.style.height = sh + "px";
+    stage.style.left = Math.round((vw - sw) / 2) + "px"; stage.style.top = Math.round((vh - sh) / 2) + "px";
+    if (canvas) {
+      canvas.style.width = Math.round(geo.w * scale) + "px";
+      canvas.style.height = Math.round(geo.h * scale) + "px";
+    }
+  }
+  window.addEventListener("resize", layout);
+
+  function useCanvas(c) {
+    if (canvas && canvas !== c && canvas.parentNode) canvas.parentNode.removeChild(canvas);
+    canvas = c;
+    if (!c.parentNode) stage.appendChild(c);
+    layout();
+  }
+
+  function counted() {
+    frames++;
+    var now = Date.now();
+    if (now - lastFpsAt >= 1000) { fps = frames; frames = 0; lastFpsAt = now;
+      infoEl.textContent = mode + " · " + fps + " fps · " + geo.w + "x" + geo.h; }
+  }
+
+  // ---------- H.264 helpers ----------
+  function nals(u8) { // [ {type, start(start code incl.), end} ]
+    var out = [], i = 0, n = u8.length, starts = [];
+    while (i + 3 <= n) {
+      if (u8[i] === 0 && u8[i + 1] === 0 && (u8[i + 2] === 1 || (u8[i + 2] === 0 && i + 3 < n && u8[i + 3] === 1))) {
+        var sc = u8[i + 2] === 1 ? 3 : 4;
+        starts.push([i, i + sc]); i += sc;
+      } else i++;
+    }
+    for (var k = 0; k < starts.length; k++) {
+      var end = k + 1 < starts.length ? starts[k + 1][0] : n;
+      var h = starts[k][1];
+      if (h < end) out.push({ type: u8[h] & 0x1f, start: starts[k][0], hdr: h, end: end });
+    }
+    return out;
+  }
+  function hex2(b) { return ("0" + b.toString(16)).slice(-2); }
+
+  // ---------- decoder 1: WebCodecs (hardware; needs a secure context) ----------
+  function WebCodecsDecoder() {
+    var self = this, dec = null, configured = null, pendingConfig = null, waitingKey = true, ctx = null;
+    var c = document.createElement("canvas");
+    c.width = geo.w; c.height = geo.h; ctx = c.getContext("2d");
+    useCanvas(c);
+    this.failed = false;
+    function make(codec) {
+      if (dec) { try { dec.close(); } catch (e) {} }
+      dec = new VideoDecoder({
+        output: function (frame) {
+          if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) {
+            c.width = frame.displayWidth; c.height = frame.displayHeight;
+          }
+          ctx.drawImage(frame, 0, 0); frame.close(); counted(); setStatus("");
+        },
+        error: function (e) { console.log("WebCodecs error", e); self.failed = true; }
+      });
+      dec.configure({ codec: codec, optimizeForLatency: true });
+      configured = codec; waitingKey = true;
+    }
+    this.push = function (u8) {
+      var list = nals(u8), hasSlice = false, hasIdr = false, sps = null;
+      for (var i = 0; i < list.length; i++) {
+        var t = list[i].type;
+        if (t === 7) sps = list[i];
+        if (t === 5) hasIdr = true;
+        if (t === 1 || t === 5) hasSlice = true;
+      }
+      if (sps) {
+        var codec = "avc1." + hex2(u8[sps.hdr + 1]) + hex2(u8[sps.hdr + 2]) + hex2(u8[sps.hdr + 3]);
+        if (codec !== configured) make(codec);
+      }
+      if (!dec) return;
+      if (!hasSlice) { // parameter sets only: keep them for the next keyframe
+        pendingConfig = u8; return;
+      }
+      if (waitingKey && !hasIdr) return;
+      var data = u8;
+      if (hasIdr && pendingConfig && !sps) {
+        data = new Uint8Array(pendingConfig.length + u8.length);
+        data.set(pendingConfig, 0); data.set(u8, pendingConfig.length);
+      }
+      if (hasIdr) { pendingConfig = null; waitingKey = false; }
+      try {
+        dec.decode(new EncodedVideoChunk({ type: hasIdr ? "key" : "delta", timestamp: performance.now() * 1000, data: data }));
+      } catch (e) { console.log(e); self.failed = true; }
+      if (dec.decodeQueueSize > 8) { waitingKey = true; ws && ws.send("k"); }
+    };
+  }
+
+  // ---------- decoder 2: Broadway (software, works over plain http) ----------
+  function BroadwayDecoder() {
+    var player = new Player({ useWorker: true, workerFile: "Decoder.js", webgl: "auto", size: { width: geo.w, height: geo.h } });
+    player.onRenderFrameComplete = function () { counted(); setStatus(""); };
+    useCanvas(player.canvas);
+    var waitingKey = true;
+    this.failed = false;
+    this.push = function (u8) {
+      var list = nals(u8), hasIdr = false;
+      for (var i = 0; i < list.length; i++) if (list[i].type === 5 || list[i].type === 7) hasIdr = true;
+      if (waitingKey && !hasIdr) return;
+      waitingKey = false;
+      // Broadway wants one NAL per call, start code included.
+      for (var j = 0; j < list.length; j++) player.decode(u8.subarray(list[j].start, list[j].end));
+    };
+  }
+
+  var decoder = null;
+  function makeDecoder() {
+    var wantSoftware = /[?&]sw\b/.test(location.search);
+    if (!wantSoftware && window.VideoDecoder && window.isSecureContext) {
+      try { decoder = new WebCodecsDecoder(); mode = "WebCodecs"; return; } catch (e) { console.log(e); }
+    }
+    decoder = new BroadwayDecoder(); mode = "Broadway";
+  }
+
+  // ---------- connection ----------
+  function connect() {
+    setStatus("Connecting to phone…");
+    ws = new WebSocket("ws://" + location.host + "/ws");
+    ws.binaryType = "arraybuffer";
+    ws.onopen = function () { setStatus("Waiting for Android Auto…"); };
+    ws.onmessage = function (ev) {
+      if (typeof ev.data === "string") {
+        var m = JSON.parse(ev.data);
+        if (m.type === "cfg") {
+          geo = { w: m.w, h: m.h, uiW: m.w - m.mw, uiH: m.h - m.mh };
+          layout();
+        }
+        return;
+      }
+      if (!decoder) makeDecoder();
+      decoder.push(new Uint8Array(ev.data));
+      if (decoder.failed && mode === "WebCodecs") {
+        decoder = new BroadwayDecoder(); mode = "Broadway"; ws.send("k");
+      }
+    };
+    ws.onclose = function () { setStatus("Phone disconnected – retrying…"); setTimeout(connect, 1000); };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+
+  // ---------- touch ----------
+  var down = false, lastMove = 0;
+  function send(kind, ev) {
+    if (!ws || ws.readyState !== 1) return;
+    var r = stage.getBoundingClientRect();
+    var p = ev.touches ? (ev.touches[0] || ev.changedTouches[0]) : ev;
+    var nx = (p.clientX - r.left) / r.width, ny = (p.clientY - r.top) / r.height;
+    ws.send(kind + ",0," + nx.toFixed(4) + "," + ny.toFixed(4));
+  }
+  function onDown(ev) { ev.preventDefault(); down = true; send("d", ev); }
+  function onMove(ev) {
+    if (!down) return; ev.preventDefault();
+    var now = Date.now(); if (now - lastMove < 16) return; lastMove = now; send("m", ev);
+  }
+  function onUp(ev) { if (!down) return; ev.preventDefault(); down = false; send("u", ev); }
+  if (window.PointerEvent) {
+    stage.addEventListener("pointerdown", onDown); window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp); window.addEventListener("pointercancel", onUp);
+  } else {
+    stage.addEventListener("touchstart", onDown, { passive: false }); window.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onUp); stage.addEventListener("mousedown", onDown);
+    window.addEventListener("mousemove", onMove); window.addEventListener("mouseup", onUp);
+  }
+
+  document.getElementById("fs").onclick = function () {
+    var el = document.documentElement;
+    (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el);
+  };
+  document.getElementById("kf").onclick = function () { ws && ws.readyState === 1 && ws.send("k"); };
+
+  layout();
+  connect();
+})();
+</script>
+</body>
+</html>

@@ -3017,7 +3017,9 @@ class AapProjectionActivity : SurfaceActivity(), IProjectionView.Callbacks, Vide
         AppLog.i("SurfaceCallback: onSurfaceDestroyed. Surface: $surface")
         isSurfaceSet = false
         val nowMs = SystemClock.elapsedRealtime()
-        if (VideoFocusReleasePolicy.shouldReleaseOnSurfaceLost(
+        // Tesla fork: while the car's browser is watching, the phone screen turning off must not
+        // stop the picture, so video focus is kept.
+        if (!com.andrerinas.openheadunit.tesla.TeslaBridge.hasClients && VideoFocusReleasePolicy.shouldReleaseOnSurfaceLost(
                 coverFollowsTouch = VideoFocusReleasePolicy.coverFollowsTouch(lastProjectionTouchMs, nowMs),
                 sessionConnected = commManager.isConnected,
                 activityEnding = isFinishing || isChangingConfigurations,

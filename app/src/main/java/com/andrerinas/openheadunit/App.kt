@@ -47,6 +47,8 @@ class App : Application(), Application.ActivityLifecycleCallbacks {
         super.onCreate()
         instance = this
         registerActivityLifecycleCallbacks(this)
+        // Tesla fork: serve the Android Auto picture to the car's browser.
+        com.andrerinas.openheadunit.tesla.TeslaBridge.start(this)
 
         try {
             val packageReceiver = object : BroadcastReceiver() {
