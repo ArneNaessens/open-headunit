@@ -76,7 +76,8 @@ object TeslaBridge {
         NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
             .filter { it.isUp && !it.isLoopback }
             .flatMap { nif -> nif.inetAddresses.toList().filterIsInstance<Inet4Address>().map { nif.name to it.hostAddress } }
-            .joinToString("\n") { (name, ip) -> "$name  http://$ip:$PORT" }
+            .joinToString("\n") { (name, ip) -> "$name  http://$ip:$PORT" } +
+            "\n\nTesla VPN: " + (if (TeslaVpnService.running) "on -> open http://${TeslaVpnService.ADDRESS}:$PORT in the Tesla" else "off")
     } catch (e: Exception) { "error: ${e.message}" }
 
     private fun onClientJoined(client: TeslaWebServer.Client) {

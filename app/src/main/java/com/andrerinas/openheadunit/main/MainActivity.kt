@@ -167,6 +167,8 @@ class MainActivity : BaseActivity() {
 
         applyTurnScreenOn(intent)
         logLaunchSource()
+        // Tesla fork: the Tesla browser needs a non-private address for the phone.
+        com.andrerinas.openheadunit.tesla.TeslaVpnService.ensure(this)
         clearBootLoopGuardIfOpenedByHand()
 
         // If an Android Auto session is active, bring the projection activity to front
