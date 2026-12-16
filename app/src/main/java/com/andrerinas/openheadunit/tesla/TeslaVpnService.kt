@@ -48,11 +48,16 @@ class TeslaVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (tun == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             try {
-                tun = Builder()
+                val builder = Builder()
                     .setSession("Tesla AA")
                     .addAddress(ADDRESS, 32)
-                    .addAllowedApplication(packageName)
-                    .establish()
+                    .allowBypass()
+                // Only an app that does no networking is put in the tunnel. If this app were, the
+                // server's own replies to the car would be steered into the route-less tunnel and lost.
+                val parked = listOf("com.android.vpndialogs", "com.android.providers.userdictionary", "com.android.settings")
+                    .firstOrNull { pkg -> try { builder.addAllowedApplication(pkg); true } catch (_: Exception) { false } }
+                AppLog.i("TeslaVpn: tunnel limited to $parked")
+                tun = builder.establish()
                 running = tun != null
                 AppLog.i("TeslaVpn: ${if (running) "up, open http://$ADDRESS:${TeslaBridge.PORT} in the Tesla" else "not established"}")
             } catch (e: Exception) {
