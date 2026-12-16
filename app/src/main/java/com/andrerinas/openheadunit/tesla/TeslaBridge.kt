@@ -71,6 +71,14 @@ object TeslaBridge {
             .map { "http://${it.hostAddress}:$PORT" }
     } catch (_: Exception) { emptyList() }
 
+    /** Every IPv4 address of the phone with its interface, so the hotspot one can be told apart. */
+    fun addressReport(): String = try {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { nif -> nif.inetAddresses.toList().filterIsInstance<Inet4Address>().map { nif.name to it.hostAddress } }
+            .joinToString("\n") { (name, ip) -> "$name  http://$ip:$PORT" }
+    } catch (e: Exception) { "error: ${e.message}" }
+
     private fun onClientJoined(client: TeslaWebServer.Client) {
         currentConfigJson()?.let { client.sendText(it) }
         parameterSets?.let { client.offerVideo(StreamBacklog.Chunk(it, keyframe = false, config = true)) }

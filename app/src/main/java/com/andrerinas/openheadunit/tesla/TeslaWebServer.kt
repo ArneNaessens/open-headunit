@@ -122,7 +122,11 @@ class TeslaWebServer(
         val path = if (rawPath == "/" || rawPath.isEmpty()) "/index.html" else rawPath
         // Only plain names from our own asset folder; no traversal.
         val name = path.trimStart('/')
-        val body = if (name.matches(Regex("[A-Za-z0-9_.-]+"))) assets(name) else null
+        val body = when {
+            name == "ip" -> (TeslaBridge.addressReport() + "\n").toByteArray()
+            name.matches(Regex("[A-Za-z0-9_.-]+")) -> assets(name)
+            else -> null
+        }
         if (body == null) {
             val msg = "Not found".toByteArray()
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: ${msg.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -134,6 +138,7 @@ class TeslaWebServer(
             "html" -> "text/html; charset=utf-8"
             "js" -> "application/javascript; charset=utf-8"
             "css" -> "text/css; charset=utf-8"
+            "ip" -> "text/plain; charset=utf-8"
             else -> "application/octet-stream"
         }
         out.write((
