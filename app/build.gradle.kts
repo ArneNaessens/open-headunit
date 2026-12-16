@@ -136,6 +136,11 @@ android {
 
     signingConfigs {
         getByName("debug") {
+            // Tesla fork: a fixed debug key, so each CI build installs over the previous one.
+            storeFile = rootProject.file("tesla-debug.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
             // storeFile = file("../keystore.jkc")
             // storePassword = property("HEADUNIT_KEYSTORE_PASSWORD") as String
             // keyAlias = property("HEADUNIT_KEYSTORE_ALIAS") as String
